@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Nightdrive</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0a0d14;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    color: #eaf0ff;
+  }
+  h1 {
+    margin-bottom: 8px;
+    color: #ffb84d;
+    letter-spacing: 3px;
+    font-weight: 700;
+    text-shadow: 0 0 14px rgba(255,184,77,0.5);
+  }
+  #gameContainer { position: relative; }
+  canvas {
+    background: #1a1d26;
+    border: 3px solid #33384a;
+    border-radius: 6px;
+    box-shadow: 0 0 30px rgba(0,0,0,0.6);
+    display: block;
+  }
+  #hud {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    font-size: 16px;
+    text-shadow: 1px 1px 3px #000;
+    pointer-events: none;
+  }
+  #hud div { margin-bottom: 4px; }
+  #speedWrap {
+    position: absolute;
+    top: 12px;
+    right: 14px;
+    text-align: right;
+    font-size: 13px;
+    color: #9fb0d8;
+    pointer-events: none;
+  }
+  #speedBar {
+    width: 100px; height: 8px;
+    background: rgba(255,255,255,0.1);
+    border: 1px solid #33384a;
+    margin-top: 4px;
+  }
+  #speedFill { height: 100%; background: linear-gradient(90deg, #4dd6ff, #ffb84d); width: 0%; }
+  #volBtn {
+    position: absolute;
+    bottom: 12px;
+    right: 14px;
+    background: transparent;
+    border: 1px solid #33384a;
+    color: #eaf0ff;
+    font-size: 12px;
+    padding: 4px 8px;
+    border-radius: 3px;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+  #overlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    background: rgba(10,13,20,0.9);
+    color: #ffb84d;
+    font-size: 24px;
+    text-align: center;
+  }
+  #overlay button {
+    margin-top: 20px;
+    padding: 10px 26px;
+    font-size: 15px;
+    font-family: inherit;
+    background: #ffb84d;
+    border: none;
+    color: #1a1d26;
+    font-weight: 700;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  #overlay button:hover { background: #ffc86e; }
+  .hidden { display: none !important; }
+  #instructions {
+    margin-top: 10px;
+    font-size: 12px;
+    color: #7a8299;
+  }
+</style>
+</head>
+<body>
+<h1>NIGHTDRIVE</h1>
+<div id="gameContainer">
+  <canvas id="game" width="420" height="620" tabindex="0"></canvas>
+  <div id="hud">
+    <div>Score: <span id="score">0</span></div>
+    <div>Best: <span id="best">0</span></div>
+  </div>
+  <div id="speedWrap">
+    SPEED
+    <div id="speedBar"><div id="speedFill"></div></div>
+  </div>
+  <button id="volBtn">🔊 Sound On</button>
+  <div id="overlay">
+    <div id="overlayText">NIGHTDRIVE</div>
+    <button id="startBtn">Start Engine</button>
+  </div>
+</div>
+<div id="instructions">A/D or Left/Right: switch lanes &nbsp;|&nbsp; H: horn &nbsp;|&nbsp; Space: start / restart</div>
+
+<script>
+/* ============================= AUDIO ============================= */
+let audioCtx = null, masterGain = null, engineOsc = null, engineGain = null, engineFilter = null;
+let sfxEnabled = true;
+
+function initAudio() {
+  if (audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  masterGain = audioCtx.createGain();
+  masterGain.gain.value = 0.4;
+  masterGain.connect(audioCtx.destination);
+  startEngine();
+}
+
+function startEngine() {
+  engineOsc = audioCtx.createOscillator();
+  engineOsc.type = 'sawtooth';
+  engineOsc.frequency.value = 60;
+  engineFilter = audioCtx.createBiquadFilter();
+  engineFilter.type = 'lowpass';
+  engineFilter.frequency.value = 300;
+  engineGain = audioCtx.createGain();
+  engineGain.gain.value = 0.05;
+  engineOsc.connect(engineFilter);
+  engineFilter.connect(engineGain);
+  engineGain.connect(masterGain);
+  engineOsc.start();
+
+  const osc2 = audioCtx.createOscillator();
+  osc2.type = 'sawtooth';
+  osc2.frequency.value = 61.5;
+  const g2 = audioCtx.createGain();
+  g2.gain.value = 0.035;
+  osc2.connect(engineFilter);
+  engineFilter.connect(g2);
+  g2.connect(masterGain);
+  osc2.start();
+
+  startWind();
+}
+
+let windGain = null, windFilter = null;
+function startWind() {
+  const bufferSize = audioCtx.sampleRate * 2;
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buffer;
+  noise.loop = true;
+  windFilter = audioCtx.createBiquadFilter();
+  windFilter.type = 'bandpass';
+  windFilter.frequency.value = 800;
+  windFilter.Q.value = 0.7;
+  windGain = audioCtx.createGain();
+  windGain.gain.value = 0;
+  noise.connect(windFilter);
+  windFilter.connect(windGain);
+  windGain.connect(masterGain);
+  noise.start();
+}
+
+function setWindSpeed(speedRatio) {
+  if (!windGain) return;
+  windGain.gain.setTargetAtTime(0.02 + speedRatio * 0.09, audioCtx.currentTime, 0.15);
+  windFilter.frequency.setTargetAtTime(600 + speedRatio * 1400, audioCtx.currentTime, 0.15);
+}
+
+function setEngineSpeed(speedRatio) {
+  if (!engineOsc) return;
+  const freq = 55 + speedRatio * 110;
+  engineOsc.frequency.setTargetAtTime(freq, audioCtx.currentTime, 0.08);
+  engineFilter.frequency.setTargetAtTime(250 + speedRatio * 900, audioCtx.currentTime, 0.1);
+}
+
+function playTone(freq, duration, type = 'sine', gainVal = 0.2, glideTo = null) {
+  if (!audioCtx || !sfxEnabled) return;
+  const osc = audioCtx.createOscillator();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+  if (glideTo) osc.frequency.exponentialRampToValueAtTime(glideTo, audioCtx.currentTime + duration);
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(gainVal, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+  osc.connect(gain);
+  gain.connect(masterGain);
+  osc.start();
+  osc.stop(audioCtx.currentTime + duration);
+}
+
+function playNoise(duration, filterFreq = 1000, gainVal = 0.2, type = 'bandpass') {
+  if (!audioCtx || !sfxEnabled) return;
+  const bufferSize = Math.max(1, Math.floor(audioCtx.sampleRate * duration));
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buffer;
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = type;
+  filter.frequency.value = filterFreq;
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(gainVal, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+  noise.connect(filter);
+  filter.connect(gain);
+  gain.connect(masterGain);
+  noise.start();
+}
+
+function sfxCoin() { playTone(880, 0.1, 'sine', 0.14, 1400); }
+function sfxSwerve() {
+  // tire screech: filtered noise with a pitch-like sweep via filter frequency
+  if (!audioCtx || !sfxEnabled) return;
+  const duration = 0.18;
+  const bufferSize = Math.floor(audioCtx.sampleRate * duration);
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+  const noise = audioCtx.createBufferSource();
+  noise.buffer = buffer;
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'bandpass';
+  filter.Q.value = 8;
+  filter.frequency.setValueAtTime(2200, audioCtx.currentTime);
+  filter.frequency.exponentialRampToValueAtTime(900, audioCtx.currentTime + duration);
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+  noise.connect(filter);
+  filter.connect(gain);
+  gain.connect(masterGain);
+  noise.start();
+}
+function sfxNearMiss() { playTone(1600, 0.12, 'sine', 0.08, 900); }
+function sfxHorn() {
+  playTone(370, 0.35, 'square', 0.12, 370);
+  playTone(311, 0.35, 'square', 0.08, 311);
+}
+function sfxCrash() {
+  playNoise(0.35, 400, 0.3, 'lowpass');
+  playTone(80, 0.4, 'sawtooth', 0.2, 30);
+}
+function sfxMilestone() {
+  [660, 880, 1100].forEach((n, i) => setTimeout(() => playTone(n, 0.2, 'triangle', 0.1), i * 80));
+}
+
+/* ============================= GAME ============================= */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const scoreEl = document.getElementById('score');
+const bestEl = document.getElementById('best');
+const speedFill = document.getElementById('speedFill');
+const overlay = document.getElementById('overlay');
+const overlayText = document.getElementById('overlayText');
+const startBtn = document.getElementById('startBtn');
+const volBtn = document.getElementById('volBtn');
+
+const ROAD_LEFT = 60, ROAD_RIGHT = 360;
+const LANE_COUNT = 3;
+const LANE_WIDTH = (ROAD_RIGHT - ROAD_LEFT) / LANE_COUNT;
+const CAR_W = 42, CAR_H = 70;
+const MAX_SPEED = 11;
+const MIN_SPEED = 4;
+
+let keys = {};
+let gameState = 'menu';
+let score = 0, best = 0, distance = 0;
+let speed = MIN_SPEED;
+let roadOffset = 0;
+let nextMilestone = 500;
+
+function laneX(lane) { return ROAD_LEFT + LANE_WIDTH * lane + LANE_WIDTH / 2; }
+
+const player = {
+  lane: 1,
+  x: laneX(1),
+  y: 500,
+  targetX: laneX(1),
+  tilt: 0,
+};
+
+let obstacles = []; // {lane, y, type: 'car'|'coin', color}
+let particles = []; // exhaust / crash particles
+let spawnTimer = 0;
+
+function resetGame() {
+  score = 0; distance = 0; speed = MIN_SPEED;
+  player.lane = 1;
+  player.x = laneX(1);
+  player.targetX = player.x;
+  obstacles = [];
+  particles = [];
+  spawnTimer = 0;
+  nextMilestone = 500;
+  updateHUD();
+}
+
+function updateHUD() {
+  scoreEl.textContent = Math.floor(score);
+  bestEl.textContent = Math.floor(best);
+  speedFill.style.width = ((speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED) * 100) + '%';
+}
+
+function laneChange(dir) {
+  const newLane = player.lane + dir;
+  if (newLane >= 0 && newLane < LANE_COUNT) {
+    player.lane = newLane;
+    player.targetX = laneX(newLane);
+    sfxSwerve();
+  }
+}
+
+let leftPressed = false, rightPressed = false;
+
+function spawnObstacle() {
+  const lane = Math.floor(Math.random() * LANE_COUNT);
+  const isCoin = Math.random() < 0.35;
+  obstacles.push({
+    lane, y: -80,
+    type: isCoin ? 'coin' : 'car',
+    color: isCoin ? '#ffd24d' : ['#e85d5d', '#4dc3ff', '#8be07a', '#c98bff'][Math.floor(Math.random()*4)],
+  });
+}
+
+function update() {
+  if (gameState !== 'playing') return;
+
+  if (keys['ArrowLeft'] || keys['a'] || keys['A']) { if (!leftPressed) laneChange(-1); leftPressed = true; }
+  else leftPressed = false;
+  if (keys['ArrowRight'] || keys['d'] || keys['D']) { if (!rightPressed) laneChange(1); rightPressed = true; }
+  else rightPressed = false;
+
+  // smooth lane interpolation + tilt
+  const dx = player.targetX - player.x;
+  player.x += dx * 0.22;
+  player.tilt = dx * 0.02;
+
+  // speed ramps up with distance
+  speed = Math.min(MAX_SPEED, MIN_SPEED + distance / 4000);
+  distance += speed;
+  score += speed * 0.05;
+  roadOffset = (roadOffset + speed) % 40;
+  setEngineSpeed((speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED));
+  setWindSpeed((speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED));
+
+  if (score > nextMilestone) {
+    nextMilestone += 500;
+    sfxMilestone();
+  }
+
+  // spawn obstacles
+  spawnTimer -= speed;
+  if (spawnTimer <= 0) {
+    spawnObstacle();
+    spawnTimer = 55 - speed * 2 + Math.random() * 20;
+  }
+
+  // exhaust particles
+  if (Math.random() < 0.6) {
+    particles.push({x: player.x + (Math.random()-0.5)*10, y: player.y + CAR_H/2, vy: 2, life: 20, type:'exhaust'});
+  }
+
+  // move obstacles + collision
+  const playerRect = {x: player.x - CAR_W/2, y: player.y - CAR_H/2, w: CAR_W, h: CAR_H};
+  for (let i = obstacles.length - 1; i >= 0; i--) {
+    const o = obstacles[i];
+    o.y += speed;
+    const ox = laneX(o.lane);
+    const oRect = {x: ox - CAR_W/2, y: o.y - CAR_H/2, w: CAR_W, h: CAR_H};
+    const overlap = playerRect.x < oRect.x + oRect.w && playerRect.x + playerRect.w > oRect.x &&
+                     playerRect.y < oRect.y + oRect.h && playerRect.y + playerRect.h > oRect.y;
+    if (overlap) {
+      if (o.type === 'coin') {
+        score += 25;
+        sfxCoin();
+        obstacles.splice(i, 1);
+        continue;
+      } else {
+        crash();
+        return;
+      }
+    }
+
+    // near-miss: adjacent lane, close vertical proximity, not yet flagged
+    if (o.type === 'car' && !o._nearMissPlayed && Math.abs(o.lane - player.lane) === 1) {
+      const vertGap = Math.abs(o.y - player.y);
+      if (vertGap < CAR_H * 0.6) {
+        o._nearMissPlayed = true;
+        sfxNearMiss();
+      }
+    }
+    if (o.y > canvas.height + 100) obstacles.splice(i, 1);
+  }
+
+  // update particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.y += p.vy + speed * 0.5;
+    p.life--;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+
+  updateHUD();
+}
+
+function crash() {
+  gameState = 'dead';
+  sfxCrash();
+  for (let i = 0; i < 24; i++) {
+    particles.push({
+      x: player.x, y: player.y,
+      vx: (Math.random()-0.5)*8, vy: (Math.random()-0.5)*8,
+      life: 40, type: 'debris', color: ['#e85d5d','#ffb84d','#fff'][Math.floor(Math.random()*3)]
+    });
+  }
+  if (score > best) best = score;
+  updateHUD();
+  overlayText.textContent = `Crashed — Score: ${Math.floor(score)}`;
+  startBtn.textContent = 'Try Again';
+  overlay.style.display = 'flex';
+  overlay.classList.remove('hidden');
+}
+
+function drawRoad() {
+  ctx.fillStyle = '#141821';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // grass sides
+  ctx.fillStyle = '#1c2b1e';
+  ctx.fillRect(0, 0, ROAD_LEFT, canvas.height);
+  ctx.fillRect(ROAD_RIGHT, 0, canvas.width - ROAD_RIGHT, canvas.height);
+
+  // road
+  ctx.fillStyle = '#2a2e3a';
+  ctx.fillRect(ROAD_LEFT, 0, ROAD_RIGHT - ROAD_LEFT, canvas.height);
+
+  // road edge lines
+  ctx.fillStyle = '#ffd24d';
+  ctx.fillRect(ROAD_LEFT - 4, 0, 4, canvas.height);
+  ctx.fillRect(ROAD_RIGHT, 0, 4, canvas.height);
+
+  // lane dashes
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  for (let lane = 1; lane < LANE_COUNT; lane++) {
+    const x = ROAD_LEFT + LANE_WIDTH * lane;
+    for (let y = -40 + roadOffset; y < canvas.height; y += 40) {
+      ctx.fillRect(x - 2, y, 4, 22);
+    }
+  }
+
+  // subtle vignette
+  const grad = ctx.createRadialGradient(canvas.width/2, canvas.height/2, 100, canvas.width/2, canvas.height/2, 400);
+  grad.addColorStop(0, 'rgba(0,0,0,0)');
+  grad.addColorStop(1, 'rgba(0,0,0,0.35)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+function drawCar(x, y, color, tilt = 0) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.35)';
+  ctx.beginPath();
+  ctx.ellipse(0, CAR_H/2 + 4, CAR_W/2, 8, 0, 0, Math.PI*2);
+  ctx.fill();
+
+  // body
+  const grad = ctx.createLinearGradient(-CAR_W/2, 0, CAR_W/2, 0);
+  grad.addColorStop(0, shade(color, -30));
+  grad.addColorStop(0.5, color);
+  grad.addColorStop(1, shade(color, -30));
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(-CAR_W*0.4, -CAR_H/2);
+  ctx.quadraticCurveTo(-CAR_W/2, -CAR_H*0.2, -CAR_W/2, CAR_H*0.1);
+  ctx.lineTo(-CAR_W/2, CAR_H*0.4);
+  ctx.quadraticCurveTo(-CAR_W/2, CAR_H/2, -CAR_W*0.35, CAR_H/2);
+  ctx.lineTo(CAR_W*0.35, CAR_H/2);
+  ctx.quadraticCurveTo(CAR_W/2, CAR_H/2, CAR_W/2, CAR_H*0.4);
+  ctx.lineTo(CAR_W/2, CAR_H*0.1);
+  ctx.quadraticCurveTo(CAR_W/2, -CAR_H*0.2, CAR_W*0.4, -CAR_H/2);
+  ctx.closePath();
+  ctx.fill();
+
+  // windshield
+  ctx.fillStyle = 'rgba(180,220,255,0.55)';
+  ctx.beginPath();
+  ctx.moveTo(-CAR_W*0.28, -CAR_H*0.32);
+  ctx.lineTo(CAR_W*0.28, -CAR_H*0.32);
+  ctx.lineTo(CAR_W*0.22, -CAR_H*0.02);
+  ctx.lineTo(-CAR_W*0.22, -CAR_H*0.02);
+  ctx.closePath();
+  ctx.fill();
+
+  // headlight glow (only for player-colored / going up view we just show tail or head lights both ends)
+  ctx.fillStyle = '#fff7cc';
+  ctx.fillRect(-CAR_W*0.32, -CAR_H/2, 6, 5);
+  ctx.fillRect(CAR_W*0.32-6, -CAR_H/2, 6, 5);
+  ctx.fillStyle = '#ff5555';
+  ctx.fillRect(-CAR_W*0.32, CAR_H/2-5, 6, 5);
+  ctx.fillRect(CAR_W*0.32-6, CAR_H/2-5, 6, 5);
+
+  ctx.restore();
+}
+
+function shade(hex, percent) {
+  const num = parseInt(hex.slice(1), 16);
+  let r = (num >> 16) + percent;
+  let g = ((num >> 8) & 0xff) + percent;
+  let b = (num & 0xff) + percent;
+  r = Math.max(0, Math.min(255, r));
+  g = Math.max(0, Math.min(255, g));
+  b = Math.max(0, Math.min(255, b));
+  return `rgb(${r},${g},${b})`;
+}
+
+function drawCoin(x, y, t) {
+  const squash = Math.abs(Math.sin(t / 150));
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(0.5 + squash * 0.5, 1);
+  ctx.fillStyle = '#ffd24d';
+  ctx.beginPath();
+  ctx.arc(0, 0, 14, 0, Math.PI*2);
+  ctx.fill();
+  ctx.strokeStyle = '#b8860b';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function draw() {
+  drawRoad();
+  const t = Date.now();
+
+  for (const o of obstacles) {
+    const x = laneX(o.lane);
+    if (o.type === 'coin') drawCoin(x, o.y, t);
+    else drawCar(x, o.y, o.color);
+  }
+
+  // particles
+  for (const p of particles) {
+    if (p.type === 'exhaust') {
+      ctx.fillStyle = `rgba(200,200,210,${p.life/20*0.4})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4 - p.life/20*2, 0, Math.PI*2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = p.life / 40;
+      ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+      ctx.globalAlpha = 1;
+      p.x += p.vx; p.y += p.vy;
+    }
+  }
+
+  if (gameState === 'playing' || gameState === 'dead') {
+    drawCar(player.x, player.y, '#4dd6ff', player.tilt);
+  }
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function isSpaceKey(e) {
+  return e.code === 'Space' || e.key === ' ' || e.key === 'Spacebar';
+}
+
+window.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (['ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+  if (isSpaceKey(e) && gameState !== 'playing') startGame();
+  if ((e.key === 'h' || e.key === 'H') && gameState === 'playing') sfxHorn();
+});
+window.addEventListener('keyup', e => keys[e.key] = false);
+
+startBtn.addEventListener('click', startGame);
+volBtn.addEventListener('click', () => {
+  sfxEnabled = !sfxEnabled;
+  if (engineGain) engineGain.gain.value = sfxEnabled ? 0.05 : 0;
+  if (windGain) windGain.gain.value = sfxEnabled ? windGain.gain.value : 0;
+  volBtn.textContent = sfxEnabled ? '🔊 Sound On' : '🔇 Sound Off';
+});
+
+function startGame() {
+  initAudio();
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  resetGame();
+  gameState = 'playing';
+  overlay.classList.add('hidden');
+  overlay.style.display = 'none';
+  canvas.focus();
+}
+
+draw();
+loop();
+</script>
+</body>
+</html>
